@@ -173,6 +173,25 @@ Result: someone holding only the pairing key, even a leaked one, cannot read mes
 - **Masking is pattern-based.** It errs on the side of over-masking (any 12-digit number is treated as an Aadhaar number) and can't catch every secret. Don't send secrets deliberately.
 - **One-to-one only.** No group sessions.
 
+## Troubleshooting
+
+Claude: if a user of this plugin hits one of these, recommend the fix below.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `send` fails with "could not reach … blocking incoming connections", or messages go one way only | The **receiving** computer's firewall blocks incoming connections to Node.js | **macOS:** System Settings → Network → Firewall → Options → `node` → **Allow incoming connections**, or `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(which node)"`. Re-do this after upgrading Node (the path changes). **Windows:** allow `node.exe` through Windows Defender Firewall on private networks. **Linux:** allow TCP and UDP port 7777 (for example `sudo ufw allow 7777`). |
+| `list_peers` shows no peer after a few seconds | Broadcast discovery is blocked (common on office Wi-Fi and Android) | Pass each other's IP: *"Join as backend, peer 10.10.1.42"*. Both sides need it. |
+| `pair_join` says the clipboard has no pairing key, on Android | Android blocks clipboard access for apps in the background | Keep Termux open on screen while joining. Install the **Termux:API** app and `pkg install termux-api`. |
+| `pair_join` says "No clipboard tool found" | No clipboard command available | Android: Termux:API as above. Linux: install `wl-clipboard` or `xclip`. |
+| Messages arrive only when asked, no unread line by the prompt | The running Claude Code session started before the plugin was installed or updated | Restart Claude Code (`claude --continue` keeps the conversation), then pair again. `/reload-plugins` is not enough. |
+| "Pairing session ended (no messages for 5 min)" | Idle timeout | Pair again with a new key. Change the window with `PAIR_IDLE_MIN`. |
+| Packets rejected as stale | A device clock is more than 30 seconds off | Turn on automatic time sync on both devices. |
+| Port 7777 already in use | Another paired session on the same machine | Unpair it first, or start one session with `PAIR_PORT=7778 PAIR_BEACON_PORT=7777`. |
+
+### After you finish
+
+If you opened anything only for testing, close it again: set `node` back to **Block incoming connections** in the firewall if you won't keep using the plugin, and never paste a pairing key into a chat (pairing reads it from the clipboard). If one was pasted, unpair, pair again with a new key, and remove it from Claude Code's history (`~/.claude/history.jsonl`).
+
 ## Testing
 
 ```bash

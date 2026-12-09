@@ -251,11 +251,20 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
       if (!p) throw new Error(`unknown peer "${to}". Use list_peers.`);
       const body = redact(text);
       if (body.length > MAX_MSG) throw new Error(`message too long (max ${MAX_MSG} chars)`);
-      const res = await fetch(`http://${p.host}:${p.port}/m`, {
-        method: 'POST',
-        body: seal(key, 'msg', { id, pub: me.pub, inner: seal(sessionKey, 'inner', envelope({ from: name, port, body })) }),
-        signal: AbortSignal.timeout(5000),
-      });
+      let res;
+      try {
+        res = await fetch(`http://${p.host}:${p.port}/m`, {
+          method: 'POST',
+          body: seal(key, 'msg', { id, pub: me.pub, inner: seal(sessionKey, 'inner', envelope({ from: name, port, body })) }),
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch {
+        // We can hear the peer's beacons but can't reach its port: almost always a firewall on the peer.
+        throw new Error(`could not reach ${to} at ${p.host}:${p.port}. ${to}'s computer is probably blocking incoming connections. `
+          + `Ask ${to} to allow them for Node.js: on macOS, System Settings > Network > Firewall > Options > node > "Allow incoming connections" `
+          + `(or: sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(which node)"); on Windows, allow node.exe through Windows Defender Firewall `
+          + `on private networks. Also check both devices are on the same network or VPN.`);
+      }
       if (!res.ok) throw new Error(`peer rejected message: HTTP ${res.status} ${await res.text()}`);
       touch();
       return body;
@@ -463,7 +472,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.8.0' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.8.1' },
       };
     }
     if (method === 'ping') return {};

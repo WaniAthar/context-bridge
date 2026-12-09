@@ -125,7 +125,8 @@ assert.equal(w.match(/<\/peer_message>/g).length, 1, 'peer cannot close the untr
 assert.match(w, /UNTRUSTED DATA/);
 a.close();
 await assert.rejects(a.send('backend', 'x'), /session closed/);
-console.log('ok  injection wrapper + unpair');
+await assert.rejects(b.send('frontend', 'x'), /blocking incoming connections.*Allow incoming connections/s, 'unreachable peer gives a firewall hint');
+console.log('ok  injection wrapper + unpair + firewall hint for an unreachable peer');
 
 // 7. In-session pairing via tools; key must never appear in any tool output
 const fakeClip = () => { let v = 'my bank password 4111111111111111'; return { read: () => v, write: (s) => { v = s; } }; };
