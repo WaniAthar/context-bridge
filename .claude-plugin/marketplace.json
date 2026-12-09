@@ -1,0 +1,12 @@
+{
+  "name": "pg-context-bridge",
+  "description": "PayGlocal internal: pg-context-bridge plugin for Claude Code.",
+  "owner": { "name": "PayGlocal Engineering" },
+  "plugins": [
+    {
+      "name": "pg-context-bridge",
+      "source": "./",
+      "description": "Securely pair two Claude Code sessions on the same network."
+    }
+  ]
+}

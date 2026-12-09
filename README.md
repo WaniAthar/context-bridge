@@ -1,0 +1,164 @@
+# context-bridge
+
+A Claude Code plugin (`pg-context-bridge`) that lets two Claude Code sessions on the same network talk to each other directly and securely.
+
+Built for frontend and backend developers working in parallel: instead of copy-pasting API contracts, schemas and decisions between chats, each dev's Claude can ask the other one.
+
+```
+ Dev A (frontend)                                     Dev B (backend)
+ Claude Code                                          Claude Code
+   │ stdio (MCP)                                        │ stdio (MCP)
+ [pair server] ◄──── encrypted, LAN / VPN only ────► [pair server]
+```
+
+- **Zero dependencies.** A single Node file (`pair.mjs`), Node 18+. Nothing to `npm install`.
+- **Peer-to-peer.** No relay, no cloud service. Traffic stays on your network.
+- **Secure by default.** End-to-end encryption, one-to-one session lock, automatic masking of secrets and card data, and an idle timeout. See [Security](#security).
+
+## Install
+
+Inside Claude Code:
+
+```
+/plugin marketplace add WaniAthar/context-bridge
+/plugin install pg-context-bridge@pg-context-bridge
+```
+
+Then restart Claude Code (or run `/reload-plugins`).
+
+> Requires Node.js 18+ on your `PATH`. Pairing uses the macOS clipboard (`pbcopy`/`pbpaste`); on other platforms use the [terminal peer](#terminal-peer-no-claude-code-needed).
+
+## Usage
+
+Talk to Claude in plain English. It uses the plugin's tools for you.
+
+**1. Dev A starts a session**
+
+> Start a pairing session as frontend.
+
+Claude calls `pair_invite`. A one-time pairing key is copied to your clipboard. It is never shown in the chat. Paste it to your teammate over a private channel (for example, a Slack DM).
+
+**2. Dev B joins**
+
+Copy the key from the message, then:
+
+> Join the pairing session as backend.
+
+Claude calls `pair_join`, which reads the key from the clipboard and then clears the clipboard.
+
+**3. Work together**
+
+> Ask backend what `GET /refunds` returns and wait for the reply.
+
+> Tell frontend the refund status field is now an enum: `PENDING`, `SUCCESS`, `FAILED`.
+
+> Check the bridge inbox.
+
+> Unpair.
+
+If the two sides don't find each other within a few seconds (many office Wi-Fi networks block broadcast), give each side the other's IP:
+
+> Start a pairing session as frontend, peer 10.10.1.42.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `pair_invite` | Start a session; generates a key and copies it to the clipboard |
+| `pair_join` | Join a session with the key on the clipboard |
+| `list_peers` | Show the connected peer and the unread message count |
+| `send` | Send a message to the peer (goes through Claude Code's permission prompt) |
+| `inbox` | Read and clear unread messages |
+| `wait_for_message` | Wait up to 5 minutes for the peer's reply |
+| `unpair` | End the session now and wipe the keys and inbox |
+
+Peer messages are **never pushed into your conversation**. They wait in the inbox until you ask Claude to check it or to wait for a reply.
+
+## Terminal peer (no Claude Code needed)
+
+`peer.mjs` is a small chat client that pairs with a Claude session from any terminal, for example a teammate who just wants to answer questions, or an Android phone in Termux for testing.
+
+```bash
+node peer.mjs <your-name> [peer-ip]
+# paste the pairing key when asked (input is hidden)
+# type a message + Enter to send, /quit to leave
+```
+
+On Android with Termux:
+
+```bash
+pkg install nodejs git
+git clone https://github.com/WaniAthar/context-bridge && cd context-bridge
+node peer.mjs phone <laptop-ip>
+```
+
+## Over the internet
+
+The sessions only need to reach each other on TCP and UDP port 7777. Do **not** open that port on your router. Instead, put both devices on the same private network and pass the peer IP:
+
+- **Company VPN or Cloudflare WARP.** WARP needs device-to-device connectivity enabled by a Zero Trust admin, the WARP IP range removed from the split-tunnel exclude list, and a Gateway rule allowing port 7777 between the devs' devices.
+- **Tailscale** or another WireGuard mesh.
+
+Both devices need correct clocks (automatic time sync), since packets older than 30 seconds are rejected.
+
+## Configuration
+
+Optional environment variables, set before starting Claude Code (or `peer.mjs`):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PAIR_PORT` | `7777` | TCP port for messages |
+| `PAIR_BEACON_PORT` | same as `PAIR_PORT` | UDP port for discovery (must match on both sides) |
+| `PAIR_IDLE_MIN` | `5` | End the session after this many minutes with no messages either way |
+| `PAIR_TTL_MIN` | `240` | Hard limit on session length |
+
+## Security
+
+### Pairing and encryption
+
+1. `pair_invite` generates a random **256-bit pairing key**. It moves only through the clipboard and your private channel, never through tool arguments or results, so it never lands in a Claude transcript.
+2. Each session also creates a fresh **X25519 key pair**. The public half is sent inside discovery beacons sealed with the pairing key.
+3. When two sessions lock onto each other, they derive a private **session key** (X25519 + HKDF-SHA256, salted with the pairing key and bound to both identities).
+4. Every message is sealed twice with **AES-256-GCM**: the outer layer with the pairing key (proves the sender was invited), the inner layer with the session key (proves the sender is *the* peer). Only the inner layer carries the text.
+
+Result: someone holding only the pairing key, even a leaked one, cannot read messages, forge them, or impersonate either side once the session is established.
+
+### Threats and defences
+
+| Threat | Defence |
+|---|---|
+| Someone on the network sends messages | Rejected without the pairing key; banned after 5 bad packets |
+| Eavesdropping on Wi-Fi | AES-256-GCM on every packet |
+| Replaying captured packets | Timestamp (±30 s) and nonce checks |
+| A third device with the pairing key | Session is locked one-to-one; the newcomer is rejected and banned |
+| Impersonating the locked peer with a leaked pairing key | Fails: the session key requires the peer's private key |
+| Flooding | 10 requests/min per IP, 16 KB per message, 20 unread messages, exact repeats rejected |
+| A peer's Claude steering yours (prompt injection) | Incoming messages are wrapped as untrusted data, not instructions |
+| Leaking secrets or card data | Masked on send and receive: card numbers (Luhn-checked), CVV, Aadhaar, PAN, UPI VPAs, API keys, `*_PASSWORD=` / `*_SECRET=` / `*_TOKEN=` values, JWTs, bearer tokens, private keys. Every `send` also needs your approval. |
+| A session left open | Ends after 5 idle minutes (both sides), at the 4-hour limit, on `unpair`, or when Claude Code exits |
+| Data at rest | Nothing is written to disk; keys and messages live only in memory and are wiped on close |
+
+### Known limitations
+
+- **First come, first locked.** Whoever connects first with the pairing key gets the lock. Share the key with one person only, and pair promptly.
+- **Restarting ends the session.** A restarted Claude Code has a new identity; both sides pair again with a new key.
+- **Masking is pattern-based.** It errs on the side of over-masking (any 12-digit number is treated as an Aadhaar number) and can't catch every secret. Don't send secrets deliberately.
+- **One-to-one only.** No group sessions.
+- **macOS clipboard.** `pair_invite` / `pair_join` use `pbcopy`/`pbpaste`.
+
+## Testing
+
+```bash
+node check.mjs
+```
+
+Runs the security self-checks: discovery and delivery, wrong key / tamper / replay / stale / type-confusion rejection, banning, rate and size limits, session lock and impostor rejection, idle timeout, masking, prompt-injection wrapping, the full tool flow (with a fake clipboard, never yours), and the terminal peer.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `pair.mjs` | Networking, crypto, masking, and the MCP server |
+| `peer.mjs` | Terminal chat client |
+| `check.mjs` | Security self-checks |
+| `.claude-plugin/` | Plugin and marketplace manifests |
