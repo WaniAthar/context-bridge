@@ -1,12 +1,19 @@
 {
-  "description": "Add new pg-context-bridge peer messages to Claude's context when you send a prompt",
+  "description": "Add new pg-context-bridge peer messages to Claude's context when you send a prompt, and show unread messages by the prompt box",
   "hooks": {
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\"", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\"",
+            "timeout": 5
+          }
         ]
       }
     ]
-  }
+  },
+  "modules": [
+    "./badge.tsx"
+  ]
 }

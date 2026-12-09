@@ -95,7 +95,9 @@ The MCP tools behind them. You don't call these directly; Claude does when you a
 
 New peer messages are picked up **automatically the next time you send a prompt**: a `UserPromptSubmit` hook adds them to Claude's context, and Claude mentions them. You don't need to ask "check the inbox".
 
-They never interrupt Claude in the middle of a task, and they can't wake an idle session; they arrive with your next prompt. Messages too long for the hook (over about 8,000 characters in total) stay in the inbox, and Claude is told to read them with `inbox`.
+While messages are waiting, a line above the input box shows how many and from whom (`✉ 1 unread message from backend · send any prompt to read`), and a one-line toast appears on the prompt bar when a new one lands. Both clear once your next prompt delivers the messages. They come with the plugin; there is nothing to configure.
+
+Messages never interrupt Claude in the middle of a task, and they can't wake an idle session; they arrive with your next prompt. Messages too long for the hook (over about 8,000 characters in total) stay in the inbox, and Claude is told to read them with `inbox`.
 
 How the hook finds the right session: while paired, the plugin's server listens on a local Unix socket named after its Claude Code process ID, in a directory only your user can access. The hook walks up its own process tree to the Claude Code process that ran it, so other Claude sessions on the same machine never see your messages. Windows is not supported for automatic delivery yet; use `inbox` there.
 
@@ -185,7 +187,8 @@ Runs the security self-checks: discovery and delivery, wrong key / tamper / repl
 |---|---|
 | `pair.mjs` | Networking, crypto, masking, and the MCP server |
 | `hook.mjs` | `UserPromptSubmit` hook for automatic delivery |
-| `hooks/` | Hook registration |
+| `hooks/` | Hook registration, and `badge.tsx`: the unread indicator by the prompt box |
+| `types/` | Type contract for the indicator's state |
 | `peer.mjs` | Terminal chat client |
 | `check.mjs` | Security self-checks |
 | `commands/` | Slash commands |

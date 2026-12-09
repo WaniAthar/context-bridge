@@ -463,7 +463,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.7.1' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.8.0' },
       };
     }
     if (method === 'ping') return {};
