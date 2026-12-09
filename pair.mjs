@@ -404,7 +404,7 @@ export function makeTools({ clipboard = systemClipboard, env = process.env, sock
       run: async (a) => {
         const hex = String(clipboard.read()).trim();
         // Never echo clipboard contents: it may hold anything (passwords, card numbers).
-        if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('The clipboard does not contain a pairing key. Ask the user to copy the 64-character key their teammate sent, then try again.');
+        if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('The clipboard does not contain a pairing key. Ask the user to copy the 64-character key their teammate sent, then try again.' + (fs.existsSync('/data/data/com.termux') ? ' On Android, Termux must be open on screen: Android blocks clipboard access for background apps.' : ''));
         const msg = await start(a, Buffer.from(hex, 'hex'));
         clipboard.write('');
         return `${msg}\nJoined. The pairing key was read from the clipboard, and the clipboard was cleared.`;
@@ -463,7 +463,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.7.0' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.7.1' },
       };
     }
     if (method === 'ping') return {};

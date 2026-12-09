@@ -28,7 +28,7 @@ Then restart Claude Code (or run `/reload-plugins`).
 
 > Requires Node.js 18+ on your `PATH`. The pairing key moves through the system clipboard, detected automatically:
 > - **macOS:** built in.
-> - **Android (Termux):** install the **Termux:API** app from the same source as Termux (F-Droid or GitHub), then `pkg install termux-api`.
+> - **Android (Termux):** install the **Termux:API** app from the same source as Termux (F-Droid or GitHub), then `pkg install termux-api`. Keep Termux open on screen while pairing: Android blocks clipboard access for apps in the background.
 > - **Linux:** `wl-clipboard` (Wayland) or `xclip` / `xsel` (X11).
 > - **Windows / WSL:** built in.
 
