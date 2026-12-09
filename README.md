@@ -26,7 +26,11 @@ Inside Claude Code:
 
 Then restart Claude Code (or run `/reload-plugins`).
 
-> Requires Node.js 18+ on your `PATH`. Pairing uses the macOS clipboard (`pbcopy`/`pbpaste`); on other platforms use the [terminal peer](#terminal-peer-no-claude-code-needed).
+> Requires Node.js 18+ on your `PATH`. The pairing key moves through the system clipboard, detected automatically:
+> - **macOS:** built in.
+> - **Android (Termux):** install the **Termux:API** app from the same source as Termux (F-Droid or GitHub), then `pkg install termux-api`.
+> - **Linux:** `wl-clipboard` (Wayland) or `xclip` / `xsel` (X11).
+> - **Windows / WSL:** built in.
 
 ## Usage
 
@@ -144,7 +148,6 @@ Result: someone holding only the pairing key, even a leaked one, cannot read mes
 - **Restarting ends the session.** A restarted Claude Code has a new identity; both sides pair again with a new key.
 - **Masking is pattern-based.** It errs on the side of over-masking (any 12-digit number is treated as an Aadhaar number) and can't catch every secret. Don't send secrets deliberately.
 - **One-to-one only.** No group sessions.
-- **macOS clipboard.** `pair_invite` / `pair_join` use `pbcopy`/`pbpaste`.
 
 ## Testing
 

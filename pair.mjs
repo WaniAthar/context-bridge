@@ -271,16 +271,43 @@ export function wrap(msgs) {
 // ---------- tools ----------
 // The pairing key only ever moves through the clipboard, never through tool arguments or
 // results, so it never lands in a Claude transcript.
-// ponytail: macOS pbcopy/pbpaste only, add xclip/clip.exe when a non-Mac dev needs it.
-export const macClipboard = {
-  read: () => execFileSync('pbpaste', { encoding: 'utf8' }),
-  write: (s) => execFileSync('pbcopy', { input: s }),
-};
+// Each entry: [read cmd, read args, write cmd, write args]. The first one that works is remembered.
+const TERMUX_BIN = '/data/data/com.termux/files/usr/bin/'; // reachable from proot-distro too
+const CLIPBOARDS = [
+  ['pbpaste', [], 'pbcopy', []],                                              // macOS
+  ['termux-clipboard-get', [], 'termux-clipboard-set', []],                   // Android (Termux:API)
+  [TERMUX_BIN + 'termux-clipboard-get', [], TERMUX_BIN + 'termux-clipboard-set', []],
+  ['wl-paste', ['--no-newline'], 'wl-copy', []],                              // Linux Wayland
+  ['xclip', ['-selection', 'clipboard', '-o'], 'xclip', ['-selection', 'clipboard']], // Linux X11
+  ['xsel', ['--clipboard', '--output'], 'xsel', ['--clipboard', '--input']],
+  ['powershell.exe', ['-NoProfile', '-Command', 'Get-Clipboard'], 'clip.exe', []], // Windows / WSL
+];
+const NO_CLIPBOARD = 'No clipboard tool found. On Android install the Termux:API app and run `pkg install termux-api`; on Linux install wl-clipboard or xclip.';
+
+export const systemClipboard = (() => {
+  let found = null;
+  // Output is never logged or returned: the clipboard may hold anything.
+  const run = (cmd, args, input) => execFileSync(cmd, args, {
+    input, encoding: 'utf8', timeout: 5000, // termux-clipboard-get hangs if the Termux:API app is missing
+    stdio: [input === undefined ? 'ignore' : 'pipe', input === undefined ? 'pipe' : 'ignore', 'ignore'],
+  });
+  const use = (op) => {
+    if (found) return op(found);
+    for (const c of CLIPBOARDS) {
+      try { const r = op(c); found = c; return r; } catch {}
+    }
+    throw new Error(NO_CLIPBOARD);
+  };
+  return {
+    read: () => use(([cmd, args]) => run(cmd, args)),
+    write: (s) => use(([, , cmd, args]) => run(cmd, args, s)),
+  };
+})();
 
 const lanIps = () => Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address);
 const defaultName = () => os.userInfo().username.replace(/[^\w.-]/g, '').slice(0, 40) || 'peer';
 
-export function makeTools({ clipboard = macClipboard, env = process.env } = {}) {
+export function makeTools({ clipboard = systemClipboard, env = process.env } = {}) {
   let node = null;
   const paired = () => {
     const again = 'Use pair_invite (to start) or pair_join (with the key your teammate sent).';
@@ -385,7 +412,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.4.0' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.5.0' },
       };
     }
     if (method === 'ping') return {};
@@ -415,4 +442,4 @@ function main() {
   rl.on('close', () => { _close(); process.exit(0); });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
