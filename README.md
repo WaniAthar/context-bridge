@@ -91,7 +91,13 @@ The MCP tools behind them. You don't call these directly; Claude does when you a
 | `wait_for_message` | Wait up to 5 minutes for the peer's reply |
 | `unpair` | End the session now and wipe the keys and inbox |
 
-Peer messages are **never pushed into your conversation**. They wait in the inbox until you ask Claude to check it or to wait for a reply.
+### Automatic delivery
+
+New peer messages are picked up **automatically the next time you send a prompt**: a `UserPromptSubmit` hook adds them to Claude's context, and Claude mentions them. You don't need to ask "check the inbox".
+
+They never interrupt Claude in the middle of a task, and they can't wake an idle session; they arrive with your next prompt. Messages too long for the hook (over about 8,000 characters in total) stay in the inbox, and Claude is told to read them with `inbox`.
+
+How the hook finds the right session: while paired, the plugin's server listens on a local Unix socket named after its Claude Code process ID, in a directory only your user can access. The hook walks up its own process tree to the Claude Code process that ran it, so other Claude sessions on the same machine never see your messages. Windows is not supported for automatic delivery yet; use `inbox` there.
 
 ## Terminal peer (no Claude Code needed)
 
@@ -154,6 +160,7 @@ Result: someone holding only the pairing key, even a leaked one, cannot read mes
 | Flooding | 10 requests/min per IP, 16 KB per message, 20 unread messages, exact repeats rejected |
 | A peer's Claude steering yours (prompt injection) | Incoming messages are wrapped as untrusted data, not instructions |
 | Leaking secrets or card data | Masked on send and receive: card numbers (Luhn-checked), CVV, Aadhaar, PAN, UPI VPAs, API keys, `*_PASSWORD=` / `*_SECRET=` / `*_TOKEN=` values, JWTs, bearer tokens, private keys. Every `send` also needs your approval. |
+| Another Claude session or user on the same machine reading messages | The local socket lives in a directory only your user can access, and is named after the paired Claude Code process; it is removed on unpair |
 | A session left open | Ends after 5 idle minutes (both sides), at the 4-hour limit, on `unpair`, or when Claude Code exits |
 | Data at rest | Nothing is written to disk; keys and messages live only in memory and are wiped on close |
 
@@ -170,13 +177,15 @@ Result: someone holding only the pairing key, even a leaked one, cannot read mes
 node check.mjs
 ```
 
-Runs the security self-checks: discovery and delivery, wrong key / tamper / replay / stale / type-confusion rejection, banning, rate and size limits, session lock and impostor rejection, idle timeout, masking, prompt-injection wrapping, the full tool flow (with a fake clipboard, never yours), and the terminal peer.
+Runs the security self-checks: discovery and delivery, wrong key / tamper / replay / stale / type-confusion rejection, banning, rate and size limits, session lock and impostor rejection, idle timeout, masking, prompt-injection wrapping, automatic delivery through the hook, the full tool flow (with a fake clipboard, never yours), and the terminal peer.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `pair.mjs` | Networking, crypto, masking, and the MCP server |
+| `hook.mjs` | `UserPromptSubmit` hook for automatic delivery |
+| `hooks/` | Hook registration |
 | `peer.mjs` | Terminal chat client |
 | `check.mjs` | Security self-checks |
 | `commands/` | Slash commands |

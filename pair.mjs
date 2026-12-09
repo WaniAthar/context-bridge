@@ -6,6 +6,9 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -91,7 +94,7 @@ export function redact(t) {
 }
 
 // ---------- network node ----------
-export async function createNode({ name, key, port = 7777, beaconPort = 7777, peerHost = null, ttlMin = 240, idleMin = 5, beaconMs = 3000 }) {
+export async function createNode({ name, key, port = 7777, beaconPort = 7777, peerHost = null, ttlMin = 240, idleMin = 5, beaconMs = 3000, onClose = () => {} }) {
   if (!NAME_RE.test(name)) throw new Error('name must match ' + NAME_RE);
   if (peerHost && !HOST_RE.test(peerHost)) throw new Error('invalid peer address');
   if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error('pairing key must be 32 bytes');
@@ -197,6 +200,7 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
     peers.clear();
     key.fill(0);
     sessionKey?.fill(0);
+    try { onClose(); } catch {}
     waiters.forEach((w) => w());
   }
   const ttl = setTimeout(() => close(`${ttlMin}-minute session limit reached`), ttlMin * 60_000);
@@ -233,7 +237,9 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
     port,
     peers: () => [...peers].map(([n, p]) => ({ name: n, host: p.host, lastSeenSec: Math.round((Date.now() - p.seen) / 1000) })),
     get pending() { return inbox.length; },
-    drain: () => inbox.splice(0),
+    peek: () => inbox.slice(),
+    drain: (n = Infinity) => inbox.splice(0, n),
+    requeue: (msgs) => { if (!closed) inbox.unshift(...msgs); },
     waitForMessage: (ms) => new Promise((r) => {
       if (inbox.length || closed) return r();
       const t = setTimeout(r, ms);
@@ -307,7 +313,46 @@ export const systemClipboard = (() => {
 const lanIps = () => Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address);
 const defaultName = () => os.userInfo().username.replace(/[^\w.-]/g, '').slice(0, 40) || 'peer';
 
-export function makeTools({ clipboard = systemClipboard, env = process.env } = {}) {
+// ---------- local inbox socket (for the UserPromptSubmit hook) ----------
+// While paired, the server listens on a Unix socket named after its parent PID (the Claude Code
+// process) inside a user-only directory. hook.mjs walks up its own process ancestry to find the
+// socket of the session it belongs to, so other Claude sessions on the machine never see messages.
+// ponytail: Unix sockets only; Windows would need a named pipe.
+export const HOOK_BUDGET = 8000; // hook output is capped at 10,000 chars; leave room for the wrapper
+export const socketDir = () => path.join(os.tmpdir(), `pg-context-bridge-${process.getuid?.() ?? 'user'}`);
+export const socketFor = (pid) => path.join(socketDir(), `${pid}.sock`);
+
+function ensurePrivateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid()) || (st.mode & 0o077)) {
+    throw new Error(`refusing to use ${dir}: not a private directory owned by you`);
+  }
+}
+
+export function serveInbox(node, sockPath) {
+  ensurePrivateDir(path.dirname(sockPath));
+  try { fs.unlinkSync(sockPath); } catch {}
+  const srv = net.createServer((c) => {
+    // Hand over as many whole messages as fit the hook's budget; the rest stay in the inbox.
+    let n = 0;
+    let used = 0;
+    for (const m of node.peek()) {
+      if (used + m.text.length > HOOK_BUDGET) break;
+      used += m.text.length;
+      n++;
+    }
+    const msgs = node.drain(n);
+    // A hook that disconnects early must never crash the server or lose messages.
+    c.on('error', () => node.requeue(msgs));
+    c.end(JSON.stringify({ msgs, remaining: node.pending }));
+  });
+  srv.on('error', () => {});
+  srv.listen(sockPath);
+  return () => { srv.close(); try { fs.unlinkSync(sockPath); } catch {} };
+}
+
+export function makeTools({ clipboard = systemClipboard, env = process.env, sockPath = socketFor(process.ppid) } = {}) {
   let node = null;
   const paired = () => {
     const again = 'Use pair_invite (to start) or pair_join (with the key your teammate sent).';
@@ -322,13 +367,19 @@ export function makeTools({ clipboard = systemClipboard, env = process.env } = {
     if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('name: letters, digits, _ . - only (max 40)');
     if (peer !== null && (typeof peer !== 'string' || !HOST_RE.test(peer))) throw new Error('peer: an IP address or hostname');
     const port = +(env.PAIR_PORT || 7777);
+    let stopSocket = () => {};
     node = await createNode({
       name, key, peerHost: peer, port,
       beaconPort: +(env.PAIR_BEACON_PORT || port),
       ttlMin: +(env.PAIR_TTL_MIN || 240),
       idleMin: +(env.PAIR_IDLE_MIN || 5),
+      onClose: () => stopSocket(),
     });
-    return `You are "${name}", listening on ${lanIps().join(', ') || 'this machine'} port ${port}. The session ends after ${+(env.PAIR_IDLE_MIN || 5)} min with no messages either way (hard limit ${+(env.PAIR_TTL_MIN || 240)} min).`;
+    let hookNote = '';
+    if (sockPath) {
+      try { stopSocket = serveInbox(node, sockPath); } catch (e) { hookNote = `\nAutomatic message delivery is off (${e.message}); use inbox to read messages.`; }
+    }
+    return `You are "${name}", listening on ${lanIps().join(', ') || 'this machine'} port ${port}. The session ends after ${+(env.PAIR_IDLE_MIN || 5)} min with no messages either way (hard limit ${+(env.PAIR_TTL_MIN || 240)} min).` + hookNote;
   };
   const nameProps = {
     name: { type: 'string', description: 'How the peer sees you, e.g. "frontend". Defaults to your OS username.' },
@@ -412,7 +463,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.6.0' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.7.0' },
       };
     }
     if (method === 'ping') return {};

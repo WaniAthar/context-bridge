@@ -1,7 +1,10 @@
 // Security self-check: node check.mjs  (exits non-zero on failure; never touches the real clipboard)
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { createNode, seal, open, redact, wrap, makeTools, newIdentity, deriveSessionKey } from './pair.mjs';
+import { createNode, seal, open, redact, wrap, makeTools, newIdentity, deriveSessionKey, socketFor } from './pair.mjs';
+import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const key = () => crypto.randomBytes(32);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -129,8 +132,16 @@ const fakeClip = () => { let v = 'my bank password 4111111111111111'; return { r
 const clipA = fakeClip();
 const clipB = fakeClip();
 const tenv = (p) => ({ PAIR_PORT: String(p), PAIR_BEACON_PORT: '47740' });
-const ta = makeTools({ clipboard: clipA, env: tenv(47741) });
-const tb = makeTools({ clipboard: clipB, env: tenv(47742) });
+// tb plays the "Claude Code session" whose PID is this test process, so the hook (a child of
+// this process) must find tb's socket by walking its real process ancestry.
+const ta = makeTools({ clipboard: clipA, env: tenv(47741), sockPath: null });
+const tb = makeTools({ clipboard: clipB, env: tenv(47742), sockPath: socketFor(process.pid) });
+// Async on purpose: this process also hosts tb's socket server, so it must keep its event loop running.
+const runHook = () => new Promise((resolve, reject) => {
+  const h = execFile(process.execPath, [fileURLToPath(new URL('./hook.mjs', import.meta.url))], { encoding: 'utf8', timeout: 10000 },
+    (err, stdout) => (err ? reject(err) : resolve(stdout)));
+  h.stdin.end('{}');
+});
 const outputs = [];
 const call = async (tools, name, args = {}) => {
   try { const o = await tools[name].run(args); outputs.push(o); return o; } catch (e) { outputs.push(e.message); throw e; }
@@ -151,8 +162,22 @@ await call(ta, 'send', { to: 'backend', message: 'what does GET /refunds return?
 assert.match(await call(tb, 'wait_for_message', { timeout_sec: 5 }), /what does GET \/refunds return\?/);
 await call(tb, 'send', { to: 'frontend', message: '{id, amount, status}' });
 assert.match(await call(ta, 'inbox'), /\{id, amount, status\}/);
+
+// UserPromptSubmit hook delivers new messages automatically, once, within the output budget
+assert.equal(await runHook(), '', 'hook prints nothing when the inbox is empty');
+await call(ta, 'send', { to: 'backend', message: 'heads up: refund status enum changed' });
+const hookOut = await runHook();
+assert.match(hookOut, /heads up: refund status enum changed/, 'hook found this session via process ancestry');
+assert.match(hookOut, /UNTRUSTED DATA/);
+assert.equal(await runHook(), '', 'a message is delivered by the hook only once');
+await call(ta, 'send', { to: 'backend', message: 'x'.repeat(9000) });
+assert.match(await runHook(), /1 more message\(s\) are waiting/, 'oversized message is left in the inbox, with a notice');
+assert.match(await call(tb, 'inbox'), /x{9000}/, 'and is still readable via inbox');
 await call(ta, 'unpair');
 await call(tb, 'unpair');
+assert.ok(!fs.existsSync(socketFor(process.pid)), 'socket removed on unpair');
+assert.equal(await runHook(), '', 'hook is silent when not paired');
+console.log('ok  UserPromptSubmit hook: finds own session by ancestry, delivers once, respects budget, socket removed on unpair');
 await assert.rejects(call(ta, 'inbox'), /Pairing session ended \(unpaired\)/);
 assert.ok(outputs.every((o) => !o.includes(pairingKey)), 'pairing key never appears in tool output');
 console.log('ok  invite/join/send/wait/inbox/unpair via tools, key never in tool I/O, clipboard never echoed');

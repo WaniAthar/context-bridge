@@ -1,6 +1,6 @@
 {
   "name": "pg-context-bridge",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Securely pair two Claude Code sessions on the same network (e.g. frontend + backend devs) to share API contracts, decisions and questions.",
   "author": { "name": "PayGlocal Engineering" },
   "mcpServers": {
