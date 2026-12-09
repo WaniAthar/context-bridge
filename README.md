@@ -64,7 +64,22 @@ If the two sides don't find each other within a few seconds (many office Wi-Fi n
 
 > Start a pairing session as frontend, peer 10.10.1.42.
 
+### Slash commands
+
+Prefer typing commands? The plugin adds these (type `/` and look for `pg-context-bridge`):
+
+| Command | What it does |
+|---|---|
+| `/pg-context-bridge:invite <name> [peer-ip]` | Start a session; the key goes to your clipboard |
+| `/pg-context-bridge:join <name> [peer-ip]` | Join with the key on your clipboard |
+| `/pg-context-bridge:ask <message>` | Send a message and wait up to 2 minutes for the reply |
+| `/pg-context-bridge:inbox` | Read unread messages |
+| `/pg-context-bridge:unpair` | End the session |
+
 ### Tools
+
+The MCP tools behind them. You don't call these directly; Claude does when you ask in plain English.
+
 
 | Tool | What it does |
 |---|---|
@@ -164,4 +179,5 @@ Runs the security self-checks: discovery and delivery, wrong key / tamper / repl
 | `pair.mjs` | Networking, crypto, masking, and the MCP server |
 | `peer.mjs` | Terminal chat client |
 | `check.mjs` | Security self-checks |
+| `commands/` | Slash commands |
 | `.claude-plugin/` | Plugin and marketplace manifests |
