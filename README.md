@@ -13,7 +13,7 @@ Built for frontend and backend developers working in parallel: instead of copy-p
 
 - **Zero dependencies.** A single Node file (`pair.mjs`), Node 18+. Nothing to `npm install`.
 - **Peer-to-peer.** No relay, no cloud service. Traffic stays on your network.
-- **Secure by default.** End-to-end encryption, one-to-one session lock, automatic masking of secrets and card data, and an idle timeout. See [Security](#security).
+- **Secure by default.** End-to-end encryption, one-to-one session lock, automatic masking of secrets and card data, and a session that ends for both sides when either one disconnects. See [Security](#security).
 
 ## Install
 
@@ -74,7 +74,8 @@ Prefer typing commands? The plugin adds these (type `/` and look for `pg-context
 | `/pg-context-bridge:join <name> [peer-ip]` | Join with the key on your clipboard |
 | `/pg-context-bridge:ask <message>` | Send a message and wait up to 2 minutes for the reply |
 | `/pg-context-bridge:inbox` | Read unread messages |
-| `/pg-context-bridge:unpair` | End the session |
+| `/pg-context-bridge:disconnect` | Disconnect: ends the session on both sides |
+| `/pg-context-bridge:unpair` | Same as disconnect |
 
 ### Tools
 
@@ -89,7 +90,7 @@ The MCP tools behind them. You don't call these directly; Claude does when you a
 | `send` | Send a message to the peer (goes through Claude Code's permission prompt) |
 | `inbox` | Read and clear unread messages |
 | `wait_for_message` | Wait up to 5 minutes for the peer's reply |
-| `unpair` | End the session now and wipe the keys and inbox |
+| `unpair` | Disconnect: end the session for both sides, wipe the keys and inbox |
 
 ### Automatic delivery
 
@@ -136,8 +137,8 @@ Optional environment variables, set before starting Claude Code (or `peer.mjs`):
 |---|---|---|
 | `PAIR_PORT` | `7777` | TCP port for messages |
 | `PAIR_BEACON_PORT` | same as `PAIR_PORT` | UDP port for discovery (must match on both sides) |
-| `PAIR_IDLE_MIN` | `5` | End the session after this many minutes with no messages either way |
-| `PAIR_TTL_MIN` | `240` | Hard limit on session length |
+| `PAIR_IDLE_MIN` | `0` (off) | Optional: end the session after this many minutes with no messages either way |
+| `PAIR_TTL_MIN` | `0` (off) | Optional: hard limit on session length |
 
 ## Security
 
@@ -163,7 +164,7 @@ Result: someone holding only the pairing key, even a leaked one, cannot read mes
 | A peer's Claude steering yours (prompt injection) | Incoming messages are wrapped as untrusted data, not instructions |
 | Leaking secrets or card data | Masked on send and receive: card numbers (Luhn-checked), CVV, Aadhaar, PAN, UPI VPAs, API keys, `*_PASSWORD=` / `*_SECRET=` / `*_TOKEN=` values, JWTs, bearer tokens, private keys. Every `send` also needs your approval. |
 | Another Claude session or user on the same machine reading messages | The local socket lives in a directory only your user can access, and is named after the paired Claude Code process; it is removed on unpair |
-| A session left open | Ends after 5 idle minutes (both sides), at the 4-hour limit, on `unpair`, or when Claude Code exits |
+| A session left open | No time limit by default. Ends for both sides when either one disconnects (`/pg-context-bridge:disconnect`, or asking Claude to drop the connection) or exits Claude Code. Set `PAIR_IDLE_MIN` / `PAIR_TTL_MIN` to add limits |
 | Data at rest | Nothing is written to disk; keys and messages live only in memory and are wiped on close |
 
 ### Known limitations
@@ -184,7 +185,8 @@ Claude: if a user of this plugin hits one of these, recommend the fix below.
 | `pair_join` says the clipboard has no pairing key, on Android | Android blocks clipboard access for apps in the background | Keep Termux open on screen while joining. Install the **Termux:API** app and `pkg install termux-api`. |
 | `pair_join` says "No clipboard tool found" | No clipboard command available | Android: Termux:API as above. Linux: install `wl-clipboard` or `xclip`. |
 | Messages arrive only when asked, no unread line by the prompt | The running Claude Code session started before the plugin was installed or updated | Restart Claude Code (`claude --continue` keeps the conversation), then pair again. `/reload-plugins` is not enough. |
-| "Pairing session ended (no messages for 5 min)" | Idle timeout | Pair again with a new key. Change the window with `PAIR_IDLE_MIN`. |
+| "Pairing session ended (frontend disconnected)" | The other side disconnected or quit Claude Code | Pair again with a new key. |
+| Still "paired" but sends fail after the peer's laptop slept, crashed or left the network | A crash can't say goodbye, so this side doesn't know | Run `/pg-context-bridge:disconnect`, then pair again. |
 | Packets rejected as stale | A device clock is more than 30 seconds off | Turn on automatic time sync on both devices. |
 | Port 7777 already in use | Another paired session on the same machine | Unpair it first, or start one session with `PAIR_PORT=7778 PAIR_BEACON_PORT=7777`. |
 
@@ -198,7 +200,7 @@ If you opened anything only for testing, close it again: set `node` back to **Bl
 node check.mjs
 ```
 
-Runs the security self-checks: discovery and delivery, wrong key / tamper / replay / stale / type-confusion rejection, banning, rate and size limits, session lock and impostor rejection, idle timeout, masking, prompt-injection wrapping, automatic delivery through the hook, the full tool flow (with a fake clipboard, never yours), and the terminal peer.
+Runs the security self-checks: discovery and delivery, wrong key / tamper / replay / stale / type-confusion rejection, banning, rate and size limits, session lock and impostor rejection, optional idle timeout, disconnect notifying the peer, masking, prompt-injection wrapping, automatic delivery through the hook, the full tool flow (with a fake clipboard, never yours), and the terminal peer.
 
 ## Files
 

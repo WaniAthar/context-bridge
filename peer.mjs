@@ -22,8 +22,8 @@ const node = await createNode({
   name, peerHost, port,
   key: Buffer.from(hex, 'hex'),
   beaconPort: +(process.env.PAIR_BEACON_PORT || port),
-  ttlMin: +(process.env.PAIR_TTL_MIN || 240),
-  idleMin: +(process.env.PAIR_IDLE_MIN || 5),
+  ttlMin: +(process.env.PAIR_TTL_MIN || 0),
+  idleMin: +(process.env.PAIR_IDLE_MIN || 0),
 });
 console.log(`Paired as "${name}" on port ${port}. Waiting for the other side... (type a message + Enter to send, /quit to leave)`);
 
@@ -42,7 +42,7 @@ const tick = setInterval(() => {
 rl.on('line', async (line) => {
   const text = line.trim();
   if (!text) return;
-  if (text === '/quit') { node.close(); clearInterval(tick); return process.exit(0); }
+  if (text === '/quit') { clearInterval(tick); await node.close(); return process.exit(0); }
   const [p] = node.peers();
   if (!p) return console.log('No peer connected yet.');
   try {
@@ -52,4 +52,4 @@ rl.on('line', async (line) => {
     console.log('Send failed: ' + e.message);
   }
 });
-rl.on('close', () => { node.close(); process.exit(0); });
+rl.on('close', async () => { await node.close(); process.exit(0); });

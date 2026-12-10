@@ -94,7 +94,7 @@ export function redact(t) {
 }
 
 // ---------- network node ----------
-export async function createNode({ name, key, port = 7777, beaconPort = 7777, peerHost = null, ttlMin = 240, idleMin = 5, beaconMs = 3000, onClose = () => {} }) {
+export async function createNode({ name, key, port = 7777, beaconPort = 7777, peerHost = null, ttlMin = 0, idleMin = 0, beaconMs = 3000, onClose = () => {} }) {
   if (!NAME_RE.test(name)) throw new Error('name must match ' + NAME_RE);
   if (peerHost && !HOST_RE.test(peerHost)) throw new Error('invalid peer address');
   if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error('pairing key must be 32 bytes');
@@ -160,6 +160,7 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
       if (!lock(o.id, o.pub)) return fail(403, 'session is locked to another peer');
       const m = open(sessionKey, 'inner', o.inner);
       if (!fresh(m) || !NAME_RE.test(m.from) || typeof m.body !== 'string' || m.body.length > MAX_MSG) return fail(401);
+      if (m.bye === true) { end(200, 'bye'); return close(`${m.from} disconnected`, false); }
       if (m.body === lastBody) return end(409, 'duplicate message');
       if (inbox.length >= INBOX_CAP) return end(429, 'inbox full');
       lastBody = m.body;
@@ -187,8 +188,15 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
     if (peerHost) sock.send(pkt, beaconPort, peerHost, () => {}); // fallback when broadcast is blocked
   };
 
-  function close(reason = 'unpaired') {
-    if (closed) return;
+  // Tell the peer we're leaving so its session ends too. Best effort: a crash or lost network can't say goodbye.
+  const post = (p, inner) => fetch(`http://${p.host}:${p.port}/m`, {
+    method: 'POST',
+    body: seal(key, 'msg', { id, pub: me.pub, inner: seal(sessionKey, 'inner', envelope({ from: name, port, ...inner })) }),
+    signal: AbortSignal.timeout(inner.bye ? 1500 : 5000),
+  });
+  function close(reason = 'unpaired', notify = true) {
+    if (closed) return Promise.resolve();
+    const bye = notify && sessionKey ? Promise.allSettled([...peers.values()].map((p) => post(p, { body: '', bye: true }))) : Promise.resolve();
     closed = true;
     closeReason = reason;
     clearInterval(timer);
@@ -198,16 +206,16 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
     try { sock.close(); } catch {}
     inbox.length = 0;
     peers.clear();
-    key.fill(0);
-    sessionKey?.fill(0);
     try { onClose(); } catch {}
     waiters.forEach((w) => w());
+    return bye.then(() => { key.fill(0); sessionKey?.fill(0); });
   }
-  const ttl = setTimeout(() => close(`${ttlMin}-minute session limit reached`), ttlMin * 60_000);
-  ttl.unref();
-  // Idle timeout: no message either way for idleMin => session ends; pair again to continue.
+  // Optional limits (0 = off, the default): the session otherwise lasts until either side unpairs or exits.
+  const ttl = ttlMin > 0 ? setTimeout(() => close(`${ttlMin}-minute session limit reached`), ttlMin * 60_000) : null;
+  ttl?.unref();
   let idle = null;
   const touch = () => {
+    if (!(idleMin > 0)) return;
     clearTimeout(idle);
     idle = setTimeout(() => close(`no messages for ${idleMin} min`), idleMin * 60_000);
     idle.unref();
@@ -253,11 +261,7 @@ export async function createNode({ name, key, port = 7777, beaconPort = 7777, pe
       if (body.length > MAX_MSG) throw new Error(`message too long (max ${MAX_MSG} chars)`);
       let res;
       try {
-        res = await fetch(`http://${p.host}:${p.port}/m`, {
-          method: 'POST',
-          body: seal(key, 'msg', { id, pub: me.pub, inner: seal(sessionKey, 'inner', envelope({ from: name, port, body })) }),
-          signal: AbortSignal.timeout(5000),
-        });
+        res = await post(p, { body });
       } catch {
         // We can hear the peer's beacons but can't reach its port: almost always a firewall on the peer.
         throw new Error(`could not reach ${to} at ${p.host}:${p.port}. ${to}'s computer is probably blocking incoming connections. `
@@ -380,15 +384,15 @@ export function makeTools({ clipboard = systemClipboard, env = process.env, sock
     node = await createNode({
       name, key, peerHost: peer, port,
       beaconPort: +(env.PAIR_BEACON_PORT || port),
-      ttlMin: +(env.PAIR_TTL_MIN || 240),
-      idleMin: +(env.PAIR_IDLE_MIN || 5),
+      ttlMin: +(env.PAIR_TTL_MIN || 0),
+      idleMin: +(env.PAIR_IDLE_MIN || 0),
       onClose: () => stopSocket(),
     });
     let hookNote = '';
     if (sockPath) {
       try { stopSocket = serveInbox(node, sockPath); } catch (e) { hookNote = `\nAutomatic message delivery is off (${e.message}); use inbox to read messages.`; }
     }
-    return `You are "${name}", listening on ${lanIps().join(', ') || 'this machine'} port ${port}. The session ends after ${+(env.PAIR_IDLE_MIN || 5)} min with no messages either way (hard limit ${+(env.PAIR_TTL_MIN || 240)} min).` + hookNote;
+    return `You are "${name}", listening on ${lanIps().join(', ') || 'this machine'} port ${port}. The session stays open until either side unpairs (unpair tool or /pg-context-bridge:disconnect) or exits Claude Code.` + hookNote;
   };
   const nameProps = {
     name: { type: 'string', description: 'How the peer sees you, e.g. "frontend". Defaults to your OS username.' },
@@ -452,9 +456,9 @@ export function makeTools({ clipboard = systemClipboard, env = process.env, sock
       },
     },
     unpair: {
-      description: 'End the pairing session now: stop listening, wipe the key and inbox.',
+      description: 'Disconnect: end the pairing session for both sides (the peer is notified), stop listening, wipe the key and inbox. Use when the user asks to disconnect, drop or end the connection.',
       inputSchema: { type: 'object', properties: {} },
-      run: async () => { paired().close(); return 'Unpaired. Key and messages wiped.'; },
+      run: async () => { await paired().close(); return 'Disconnected. The peer was told, and the key and messages are wiped.'; },
     },
     _close: () => node?.close(),
   };
@@ -472,7 +476,7 @@ function main() {
       return {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'pg-context-bridge', version: '1.8.1' },
+        serverInfo: { name: 'pg-context-bridge', version: '1.9.0' },
       };
     }
     if (method === 'ping') return {};
@@ -499,7 +503,7 @@ function main() {
     try { out({ id: msg.id, result: await handle(msg) }); } catch (e) { out({ id: msg.id, error: { code: e.code || -32603, message: e.message } }); }
   });
   // Claude Code gone => stop listening on the network immediately, don't linger.
-  rl.on('close', () => { _close(); process.exit(0); });
+  rl.on('close', async () => { await _close(); process.exit(0); });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

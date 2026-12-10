@@ -104,6 +104,20 @@ assert.match(P.closeReason, /no messages for/);
 await assert.rejects(P.send('s', 'hello?'), /session closed/);
 console.log('ok  real peers: messages keep the session alive, silence unpairs both sides');
 
+// No limits by default: the session lasts until one side disconnects, and the other side is told.
+const dk = key();
+const D1 = await createNode({ name: 'd1', key: Buffer.from(dk), port: 47771, beaconPort: 47770, peerHost: '127.0.0.1', beaconMs: 200 });
+const D2 = await createNode({ name: 'd2', key: Buffer.from(dk), port: 47772, beaconPort: 47770, peerHost: '127.0.0.1', beaconMs: 200 });
+await sleep(800);
+await D1.send('d2', 'hi');
+await sleep(1800); // longer than the test idle window above; no default limit applies
+assert.ok(!D1.closed && !D2.closed, 'no idle timeout by default');
+await D1.close();
+await sleep(100);
+assert.ok(D2.closed, 'disconnect ends the session on the other side too');
+assert.match(D2.closeReason, /d1 disconnected/);
+console.log('ok  no default timeout; disconnect notifies the peer and ends both sides');
+
 // 5. Masking
 for (const [input, leak] of [
   ['DB_PASSWORD=hunter2hunter2', 'hunter2'],
@@ -175,7 +189,7 @@ await call(ta, 'send', { to: 'backend', message: 'x'.repeat(9000) });
 assert.match(await runHook(), /1 more message\(s\) are waiting/, 'oversized message is left in the inbox, with a notice');
 assert.match(await call(tb, 'inbox'), /x{9000}/, 'and is still readable via inbox');
 await call(ta, 'unpair');
-await call(tb, 'unpair');
+await assert.rejects(call(tb, 'unpair'), /Pairing session ended \(frontend disconnected\)/, 'peer learns of the disconnect');
 assert.ok(!fs.existsSync(socketFor(process.pid)), 'socket removed on unpair');
 assert.equal(await runHook(), '', 'hook is silent when not paired');
 console.log('ok  UserPromptSubmit hook: finds own session by ancestry, delivers once, respects budget, socket removed on unpair');
